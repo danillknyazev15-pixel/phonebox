@@ -1,0 +1,97 @@
+name: Build iOS IPA (iPhone, iOS 15+)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    name: Build PhoneBox.ipa
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Run PhoneBoxKit tests
+        run: swift test --package-path ios/PhoneBox/PhoneBoxKit
+
+      - name: Generate Xcode project
+        working-directory: ios/PhoneBox
+        run: xcodegen generate
+
+      - name: Build for iPhone (device, arm64, unsigned)
+        working-directory: ios/PhoneBox
+        run: |
+          xcodebuild \
+            -project PhoneBox.xcodeproj \
+            -scheme PhoneBox \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Verify the panel was copied into the app
+        run: |
+          APP=ios/PhoneBox/build/Build/Products/Release-iphoneos/PhoneBox.app
+          test -f "$APP/www/index.html"
+          test -f "$APP/www/main.js"
+          test -f "$APP/PhoneBox"
+          file "$APP/PhoneBox"
+          echo "--- Info.plist ---"
+          plutil -p "$APP/Info.plist"
+
+      - name: Package the unsigned IPA
+        run: |
+          APP="$PWD/ios/PhoneBox/build/Build/Products/Release-iphoneos/PhoneBox.app"
+          rm -rf out && mkdir -p out/Payload
+          cp -R "$APP" out/Payload/PhoneBox.app
+          (cd out && zip -qry ../PhoneBox-unsigned.ipa Payload)
+
+      - name: Ad-hoc sign with ldid (for TrollStore / ESign)
+        run: |
+          brew install ldid
+          cat > /tmp/entitlements.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>application-identifier</key>
+            <string>net.oxog.phonebox.ios</string>
+            <key>keychain-access-groups</key>
+            <array>
+              <string>net.oxog.phonebox.ios</string>
+            </array>
+            <key>get-task-allow</key>
+            <false/>
+            <key>platform-application</key>
+            <false/>
+          </dict>
+          </plist>
+          EOF
+          APP="$PWD/ios/PhoneBox/build/Build/Products/Release-iphoneos/PhoneBox.app"
+          ldid -S/tmp/entitlements.plist "$APP/PhoneBox"
+          codesign -d --entitlements - "$APP/PhoneBox" || true
+          rm -rf out && mkdir -p out/Payload
+          cp -R "$APP" out/Payload/PhoneBox.app
+          (cd out && zip -qry ../PhoneBox-TrollStore.ipa Payload)
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhoneBox-ipa
+          path: |
+            PhoneBox-unsigned.ipa
+            PhoneBox-TrollStore.ipa
+          if-no-files-found: error
+          retention-days: 30
