@@ -46,6 +46,8 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: PhoneBox scans the pairing QR code that your desktop agent shows.
         NSLocalNetworkUsageDescription: PhoneBox connects to your paired computer on the local network or Tailscale.
+        NSBonjourServices:
+          - _phonebox._tcp
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
